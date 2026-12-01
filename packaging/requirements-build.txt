@@ -1,0 +1,3 @@
+# Desktop window and exe build (on top of ../requirements.txt)
+pywebview>=5
+pyinstaller>=6

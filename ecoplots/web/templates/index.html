@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>EcoPlots</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">EcoPlots <span class="muted">US import charts · DataWeb</span></div>
+  <button type="button" id="token-pill" class="pill" data-status='{{ token|tojson }}'
+          aria-controls="token-panel">API token</button>
+</header>
+
+{% set needs_token = token.state in ('missing', 'expiring', 'expired') %}
+<section id="token-panel" class="token-panel" {% if not needs_token %}hidden{% endif %}>
+  <form id="token-form">
+    <label for="token">DataWeb API token</label>
+    <input id="token" type="password" autocomplete="off" placeholder="Paste the token from DataWeb's API tab">
+    <button type="submit">Save</button>
+    <span id="token-msg" class="msg"></span>
+  </form>
+  <p id="token-state" class="hint"></p>
+
+  <details id="token-help" {% if token.state == 'missing' %}open{% endif %}>
+    <summary>How do I get a DataWeb API token?</summary>
+    <ol class="steps">
+      <li>
+        <b>Create a free DataWeb account</b> at
+        <a href="{{ sign_up_url }}" target="_blank" rel="noopener">dataweb.usitc.gov</a>.
+        DataWeb signs you in with Login.gov, which asks for two-step verification.
+        <a href="{{ login_help_url }}" target="_blank" rel="noopener">Help with Login.gov sign-in</a>
+      </li>
+      <li><b>Sign in to DataWeb</b> and click the <b>API</b> tab at the top right, next to <b>Sign Out</b>.</li>
+      <li>Click <b>Generate Token</b>, then <b>Copy Token</b>.</li>
+      <li><b>Paste it in the box above</b> and click <b>Save</b>. It's stored only on this computer.</li>
+    </ol>
+    <p class="hint">Tokens last 6 months and don't renew on their own. EcoPlots reminds you
+      when yours is about to run out; to replace it, repeat steps 2–4.</p>
+  </details>
+</section>
+
+<main class="layout">
+  <form id="run-form" class="params" novalidate>
+    <fieldset>
+      <legend>Products</legend>
+      <div class="checklist">
+        {% for g in groups %}
+        <div class="group" data-group="{{ g.slug }}">
+          <div class="group-head">
+            <label class="check group-toggle">
+              <input type="checkbox" class="group-all" aria-label="All {{ g.name }} products">
+              <span><b>{{ g.name }}</b></span>
+            </label>
+            <span class="group-count"></span>
+            <button type="button" class="group-fold" aria-expanded="true" title="Show / hide products">▾</button>
+          </div>
+          <div class="group-items">
+            {% for p in g.products %}
+            <label class="check" title="{{ p.desc }}">
+              <input type="checkbox" name="hts" value="{{ p.code }}" {% if p.checked %}checked{% endif %}>
+              <span><b>{{ p.label }}</b> <small{% if p.has_label %} class="plain"{% endif %}>{{ p.short }}</small></span>
+            </label>
+            {% endfor %}
+          </div>
+        </div>
+        {% endfor %}
+      </div>
+      <label class="field">Other HTS-10 codes
+        <input name="hts_extra" placeholder="e.g. 7314410000, 7308900000">
+      </label>
+    </fieldset>
+
+    <fieldset>
+      <legend>Data</legend>
+      <div class="row">
+        <label class="field">From
+          <input type="month" name="start" value="{{ default_start }}">
+        </label>
+        <label class="field">To
+          <input type="month" name="end" placeholder="latest">
+          <small>Blank = latest published</small>
+        </label>
+      </div>
+      <div class="field">Value measure
+        <div class="seg">
+          <label><input type="radio" name="measure" value="gcv" {% if defaults.measure == 'gcv' %}checked{% endif %}> Customs value</label>
+          <label><input type="radio" name="measure" value="cif" {% if defaults.measure == 'cif' %}checked{% endif %}> CIF value</label>
+        </div>
+      </div>
+    </fieldset>
+
+    <fieldset>
+      <legend>Chart</legend>
+      <div class="row">
+        <label class="field">Last N years
+          <input type="number" name="years" min="0.5" step="0.5" placeholder="all">
+        </label>
+        <label class="field">Top partners
+          <input type="number" name="top_n" min="1" max="12" step="1" value="{{ defaults.top_n }}">
+        </label>
+      </div>
+      <div class="row">
+        <label class="field">Min tons for price
+          <input type="number" name="min_tons" min="0" step="0.5" value="{{ defaults.min_tons }}">
+        </label>
+        <label class="field">Moving avg (months)
+          <input type="number" name="ma_months" min="1" max="60" step="1" value="{{ defaults.ma_months }}">
+        </label>
+      </div>
+      <label class="check inline"><input type="checkbox" name="show_ma" {% if defaults.show_ma %}checked{% endif %}> Show moving average</label>
+      <label class="check inline"><input type="checkbox" name="fresh"> Fetch fresh data (skip the 1-hour cache)</label>
+    </fieldset>
+
+    <div class="actions">
+      <button type="submit" id="run-btn" class="primary">Make charts</button>
+      {% if can_open_folder %}
+      <button type="button" id="open-folder" class="secondary" title="{{ output_dir }}">Open charts folder</button>
+      {% endif %}
+    </div>
+    <p id="form-error" class="msg error" role="alert"></p>
+  </form>
+
+  <section class="results">
+    <div id="status" class="status" hidden>
+      <div class="status-head">
+        <span id="status-text">Working…</span><span class="spinner" id="spinner"></span>
+        <a id="data-btn" class="secondary small" href="#" download hidden
+           title="Every country and month DataWeb returned for these products (full history, not just the charted years), with tons, value and price per ton">Download data (CSV)</a>
+      </div>
+      <pre id="log"></pre>
+    </div>
+    <div id="empty" class="empty">
+      {% if token.state == 'missing' %}
+      <p id="first-step"><b>First step:</b> add your free DataWeb API token at the top of the page.
+        <button type="button" class="linkish" data-open-help>Show me how</button></p>
+      {% endif %}
+      <p>Pick products and settings, then <b>Make charts</b>.</p>
+      <p class="muted">Each product gets one chart: weight per month on top, price per ton below.
+        Charts are also saved to <code>{{ output_dir }}</code>.</p>
+    </div>
+    <div id="gallery" class="gallery"></div>
+  </section>
+</main>
+
+<dialog id="viewer">
+  <img id="viewer-img" alt="">
+  <div class="viewer-bar">
+    <span id="viewer-title"></span>
+    <a id="viewer-dl" href="#" download>Download PNG</a>
+    <button type="button" id="viewer-close">Close</button>
+  </div>
+</dialog>
+
+<footer class="foot muted">v{{ version }} · Source: USITC DataWeb</footer>
+<script src="{{ url_for('static', filename='app.js') }}"></script>
+</body>
+</html>

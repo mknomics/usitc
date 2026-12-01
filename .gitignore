@@ -1,0 +1,16 @@
+# secrets
+.env
+
+# generated
+output/
+logs/
+__pycache__/
+*.pyc
+
+# build (step 4: PyInstaller)
+build/
+dist/
+*.spec.bak
+
+# old inputs kept for reference
+archive/
